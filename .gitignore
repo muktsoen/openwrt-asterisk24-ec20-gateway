@@ -1,0 +1,22 @@
+# Secrets & environment files
+*.env
+.tg_env
+*.secret
+.gw_*_secret
+
+# TLS certificates & private keys
+*.key
+*.crt
+*.pem
+
+# Call recordings & runtime state
+*.wav
+*.meta
+*.done
+.uploaded.list
+
+# Backups & logs
+*.bak*
+*.log
+*.tmp
+__pycache__/

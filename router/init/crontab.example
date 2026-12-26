@@ -1,0 +1,7 @@
+# OpenWrt crontab example for Asterisk 24 EC20 gateway
+* * * * * /usr/local/bin/watchdog-quectel.sh
+*/2 * * * * sleep 25 && /usr/local/bin/asterisk-probe.sh
+15 3 * * * /srv/asterisk24/sbin/asterisk -C /srv/asterisk24/etc/asterisk/asterisk.conf -rx "logger rotate" >/dev/null 2>&1
+30 3 * * * /usr/local/bin/gw-maint clean || logger -t gw-maint cleanup-failed
+*/2 * * * * sleep 8 && /usr/local/bin/gw-sms retry || logger -t gw-sms retry-failed
+*/2 * * * * sleep 40 && /usr/local/bin/gw-upload-rec.sh || logger -t gw-upload-rec failed

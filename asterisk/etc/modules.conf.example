@@ -1,0 +1,19 @@
+;
+; Asterisk configuration file
+;
+; Module Loader configuration file
+;
+
+[modules]
+autoload=yes
+noload = chan_alsa.so
+noload = chan_console.so
+noload = res_hep.so
+noload = res_hep_pjsip.so
+noload = res_hep_rtcp.so
+noload = chan_sip.so
+noload = app_voicemail_imap.so
+noload = app_voicemail_odbc.so
+
+; Security: disable anonymous PJSIP endpoint matching
+noload = res_pjsip_endpoint_identifier_anonymous.so

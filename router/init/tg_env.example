@@ -1,0 +1,3 @@
+# Save to /etc/asterisk/.tg_env on the router with chmod 600
+TG_RELAY_URL=http://<VPS_TS_IP>:18792/send
+TG_RELAY_SECRET=<STRONG_RANDOM_BEARER_SECRET>

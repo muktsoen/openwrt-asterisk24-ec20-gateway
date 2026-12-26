@@ -1,0 +1,8 @@
+[general]
+rtpstart=10000
+rtpend=10100
+strictrtp=yes
+probation=4
+srtpreplayprotection=yes
+
+[ice_host_candidates]

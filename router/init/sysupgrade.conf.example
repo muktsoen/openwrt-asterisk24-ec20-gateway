@@ -1,0 +1,10 @@
+## Files and directories preserved during OpenWrt sysupgrade
+/usr/local/bin/
+/etc/asterisk/
+/etc/hotplug.d/tty/99-ec20
+/etc/firewall.user
+/etc/tailscale/
+/etc/crontabs/root
+/srv/asterisk24/
+/srv/rollback-to-18.sh
+/srv/ast18-snapshot-LATEST/
