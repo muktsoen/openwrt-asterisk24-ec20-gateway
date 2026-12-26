@@ -154,4 +154,4 @@ flowchart LR
 
 ## 开源协议
 
-本项目采用 [MIT License](LICENSE) 开源。
+本项目采用 [**MIT + NO CLAUDE (`MITNC-1.0`)**](LICENSE) 协议（基于 [`the-shop/mitnc`](https://github.com/the-shop/mitnc/blob/v1.1/versions/MITNC-1.0/LICENSE)）。在保留 MIT 式使用、复制、修改、分发与商用权利的同时，排除 Anthropic, PBC 及其关联方、代理与自动化系统（详见 [LICENSE](LICENSE)）。
