@@ -1,0 +1,155 @@
+#!/bin/sh
+# Certbot deploy hook: atomically sync SIP TLS certificate to OpenWrt router with rollback watchdog.
+set -eu
+
+DOMAIN="sip.example.com"
+CERT_SRC="/etc/letsencrypt/live/${DOMAIN}/fullchain.pem"
+KEY_SRC="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
+SSH_KEY="/home/ubuntu/.ssh/<ROUTER_SSH_KEY>"
+KNOWN_HOSTS="/home/ubuntu/.ssh/known_hosts"
+REMOTE_HOST="root@<ROUTER_TS_IP>"
+REMOTE_DIR="/etc/asterisk/keys"
+REMOTE_CERT="${REMOTE_DIR}/${DOMAIN}.crt"
+REMOTE_KEY="${REMOTE_DIR}/${DOMAIN}.key"
+
+case " ${RENEWED_DOMAINS:-} " in
+  *" ${DOMAIN} "*) ;;
+  *) exit 0 ;;
+esac
+
+[ -r "$CERT_SRC" ] && [ -r "$KEY_SRC" ] || { echo "ERROR: missing cert or key for ${DOMAIN}" >&2; exit 1; }
+[ -r "$SSH_KEY" ] || { echo "ERROR: missing SSH key ${SSH_KEY}" >&2; exit 1; }
+
+# Pre-flight local cert/key match check (works for ECDSA and RSA)
+CERT_PUB=$(openssl x509 -in "$CERT_SRC" -noout -pubkey)
+KEY_PUB=$(openssl pkey -in "$KEY_SRC" -pubout)
+if [ -z "$CERT_PUB" ] || [ "$CERT_PUB" != "$KEY_PUB" ]; then
+  echo "ERROR: local cert and key do not match for ${DOMAIN}" >&2
+  exit 1
+fi
+
+umask 077
+exec 9>/run/sync-sip-router.lock
+flock -w 30 9
+openssl x509 -in "$CERT_SRC" -checkend 86400 -noout >/dev/null
+openssl x509 -in "$CERT_SRC" -noout -checkhost "$DOMAIN" | grep -Fq 'does match certificate'
+fingerprint() { openssl x509 -noout -fingerprint -sha256 "$@"; }
+expected=$(fingerprint -in "$CERT_SRC")
+test -n "$expected"
+public_ok() {
+    live=$(timeout 7 openssl s_client -connect "$DOMAIN:5061" -servername "$DOMAIN" -verify_hostname "$DOMAIN" -verify_return_error </dev/null 2>/dev/null) || return 1
+    got=$(printf '%s\n' "$live" | fingerprint) || return 1
+    test "$got" = "$expected"
+}
+remote() {
+    timeout 45 ssh -i "$SSH_KEY" -o "UserKnownHostsFile=$KNOWN_HOSTS" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ForwardAgent=no -o ClearAllForwardings=yes "$REMOTE_HOST" "$@"
+}
+disk=$(remote "cd '$REMOTE_DIR' && sha256sum '$DOMAIN.crt' '$DOMAIN.key' | cut -d' ' -f1" </dev/null)
+local_files=$(sha256sum "$CERT_SRC" "$KEY_SRC" | cut -d' ' -f1)
+if test "$disk" = "$local_files" && public_ok; then
+    echo 'sip-cert: files and public TLS already current'
+    exit 0
+fi
+test "${SIP_CHECK_ONLY:-0}" != 1 || exit 30
+stage=$(remote "umask 077; mktemp -d '$REMOTE_DIR/.sip-txn.XXXXXX'" </dev/null)
+printf '%s\n' "$stage" | grep -Eq '^/etc/asterisk/keys/\.sip-txn\.[a-zA-Z0-9]{6}$'
+test "${#stage}" -eq "$((${#REMOTE_DIR}+16))"
+run() { remote "sh '$stage/control' '$1'" </dev/null; }
+finish() {
+    rc=$?
+    trap - EXIT INT TERM
+    if test "$rc" != 0; then
+        echo 'sip-cert: deployment failed; requesting rollback' >&2
+        run abort || echo 'sip-cert: check router rollback timer and logs' >&2
+    fi
+    remote "test ! -e '$stage/pending' && rm -rf '$stage'" </dev/null || echo 'sip-cert: retained transaction on router' >&2
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 1' INT TERM
+remote "umask 077; cat > '$stage/control'" <<'ROUTER'
+#!/bin/sh
+set -eu
+umask 077
+dir=/etc/asterisk/keys
+site=sip.example.com
+cd "$dir"
+stage=${0%/*}
+crt="$dir/$site.crt"
+key="$dir/$site.key"
+lock() {
+    exec 8>"$dir/.sip-deploy.lock"
+    flock -x 8
+}
+match() {
+    pub=$(openssl x509 -in "$1" -noout -pubkey)
+    privpub=$(openssl pkey -in "$2" -pubout)
+    test -n "$pub" && test "$pub" = "$privpub"
+}
+rollback() {
+    test -f "$stage/pending" || return 0
+    cp -p "$stage/old.key" "$stage/restore.key"
+    cp -p "$stage/old.crt" "$stage/restore.crt"
+    mv -f "$stage/restore.key" "$key"
+    mv -f "$stage/restore.crt" "$crt"
+    match "$crt" "$key"
+    logger -t sip-cert "Restored previous certificate and key"
+    timeout 12 /srv/asterisk24/sbin/asterisk -C /srv/asterisk24/etc/asterisk/asterisk.conf -rx 'core restart gracefully' >/dev/null
+    mv "$stage/pending" "$stage/rolledback"
+}
+case "$1" in
+watch)
+    sleep 240
+    test -f "$stage/pending" || exit 0
+    lock
+    rollback
+    ;;
+abort)
+    lock
+    rollback
+    ;;
+commit)
+    lock
+    test -f "$stage/pending"
+    mv "$stage/pending" "$stage/committed"
+    logger -t sip-cert "Public TLS verified, certificate committed"
+    ;;
+apply)
+    lock
+    for flag in "$dir"/.sip-txn.*/pending; do test ! -f "$flag" || exit 35; done
+    openssl x509 -in "$stage/new.crt" -noout -checkend 86400 >/dev/null
+    match "$stage/new.crt" "$stage/new.key"
+    match "$crt" "$key"
+    chown root:asterisk "$stage/new.crt" "$stage/new.key"
+    chmod 644 "$stage/new.crt"
+    chmod 640 "$stage/new.key"
+    cp -p "$crt" "$stage/old.crt"
+    cp -p "$key" "$stage/old.key"
+    cp -p "$crt" "$crt.bak-prev"
+    cp -p "$key" "$key.bak-prev"
+    nohup sh "$0" watch 8>&- </dev/null >"$stage/watch.log" 2>&1 &
+    watcher=$!
+    sleep 1
+    kill -0 "$watcher"
+    trap 'rc=$?; trap - EXIT; if test "$rc" != 0; then rollback; fi; exit "$rc"' EXIT
+    touch "$stage/pending"
+    mv -f "$stage/new.key" "$key"
+    mv -f "$stage/new.crt" "$crt"
+    match "$crt" "$key"
+    timeout 12 /srv/asterisk24/sbin/asterisk -C /srv/asterisk24/etc/asterisk/asterisk.conf -rx 'core restart gracefully' >/dev/null
+    echo pending
+    ;;
+*) exit 64 ;;
+esac
+ROUTER
+remote "umask 077; cat > '$stage/new.crt'" < "$CERT_SRC"
+remote "umask 077; cat > '$stage/new.key'" < "$KEY_SRC"
+result=$(run apply)
+case "$result" in pending|unchanged) ;; *) exit 1 ;; esac
+end=$(($(date +%s)+135))
+while ! public_ok; do
+    test "$(date +%s)" -lt "$end" || exit 1
+    sleep 4
+done
+if test "$result" = pending; then run commit; fi
+echo 'sip-cert: public TLS verified'

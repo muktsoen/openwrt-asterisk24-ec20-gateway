@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+sweep(){
+  dir=$1; pat=$2; days=$3
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+  case "$action" in
+    check) find "$dir" -maxdepth 1 -type f -name "$pat" -mtime "+$days" -exec echo expired \; | wc -l ;;
+    clean) find "$dir" -maxdepth 1 -type f -name "$pat" -mtime "+$days" -exec sh -c 'rm -f "$1" || logger -t gw-maint "cannot remove expired file"' sh {} \; ;;
+  esac
+}
+action=${1:-check}
+case "$action" in check|clean) ;; *) exit 2;; esac
+sweep /srv/recordings '*.wav' 90
+sweep /srv/log/asterisk 'messages.*' 14

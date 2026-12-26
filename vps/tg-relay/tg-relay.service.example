@@ -1,0 +1,16 @@
+[Unit]
+Description=Tailscale-only Telegram Relay for OpenWrt Asterisk 24 Gateway
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/tg-relay.env
+ExecStart=/usr/bin/python3 /usr/local/bin/tg-relay.py
+ExecStartPost=/bin/sh -c 'iptables -C INPUT -i tailscale0 -s <ROUTER_TS_IP> -d <VPS_TS_IP> -p tcp --dport 18792 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i tailscale0 -s <ROUTER_TS_IP> -d <VPS_TS_IP> -p tcp --dport 18792 -j ACCEPT; iptables -C INPUT -p tcp --dport 18792 -j DROP 2>/dev/null || iptables -I INPUT 2 -p tcp --dport 18792 -j DROP'
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
